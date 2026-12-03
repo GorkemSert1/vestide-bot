@@ -1,0 +1,46 @@
+name: Vestide Bot
+
+on:
+  schedule:
+    - cron: '*/10 * * * *' # Her 10 dakikada bir otomatik çalışır
+  workflow_dispatch: # Actions sekmesinden tek tıkla manuel test etmeni sağlar
+
+permissions:
+  contents: write # gorulen_ilanlar.txt dosyasını repoya kaydedebilmek için gerekli
+
+jobs:
+  check-rooms:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Depoyu indir
+        uses: actions/checkout@v4
+
+      - name: Python kur
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Kütüphaneleri ve Chromium'u kur
+        run: |
+          pip install playwright requests
+          playwright install chromium
+          playwright install-deps chromium
+
+      - name: Oturum dosyasını oluştur
+        env:
+          VESTIDE_AUTH_JSON: ${{ secrets.VESTIDE_AUTH_JSON }}
+        run: |
+          printf '%s' "$VESTIDE_AUTH_JSON" > vestide_auth.json
+
+      - name: Botu çalıştır
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python vestide_bot.py
+
+      - name: Görülen ilanları repoya kaydet
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add gorulen_ilanlar.txt
+          git diff --staged --quiet || (git commit -m "Görülen ilanlar güncellendi" && git push)
