@@ -2,3 +2,4 @@ https://rooms.vestide.nl/en/find-room/?skip=0&take=999
 https://rooms.vestide.nl/en/find-room/detail-accommodation/?detailId=13791
 https://rooms.vestide.nl/en/find-room/detail-accommodation/?detailId=13765
 https://rooms.vestide.nl/en/find-room/detail-accommodation/?detailId=13779
+https://rooms.vestide.nl/en/find-room/detail-accommodation/?detailId=13792
