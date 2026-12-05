@@ -2,11 +2,11 @@ name: Vestide Bot
 
 on:
   schedule:
-    - cron: '*/10 * * * *' # Her 10 dakikada bir otomatik çalışır
-  workflow_dispatch: # Actions sekmesinden tek tıkla manuel test etmeni sağlar
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
 
 permissions:
-  contents: write # gorulen_ilanlar.txt dosyasını repoya kaydedebilmek için gerekli
+  contents: write
 
 jobs:
   check-rooms:
@@ -24,13 +24,11 @@ jobs:
         run: |
           pip install playwright requests
           playwright install chromium
-          playwright install-deps chromium
 
       - name: Oturum dosyasını oluştur
         env:
           VESTIDE_AUTH_JSON: ${{ secrets.VESTIDE_AUTH_JSON }}
-        run: |
-          printf '%s' "$VESTIDE_AUTH_JSON" > vestide_auth.json
+        run: printf '%s' "$VESTIDE_AUTH_JSON" > vestide_auth.json
 
       - name: Botu çalıştır
         env:

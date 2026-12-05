@@ -1,5 +1,6 @@
-import time
 import os
+import re
+import time
 import requests
 from playwright.sync_api import sync_playwright
 
@@ -32,7 +33,7 @@ def gorulen_kaydet(ilan_url):
 
 def kontrol_et():
     if not os.path.exists(AUTH_FILE) or os.path.getsize(AUTH_FILE) == 0:
-        raise RuntimeError("vestide_auth.json bulunamadı veya boş! GitHub Secrets ayarını kontrol edin.")
+        raise RuntimeError("vestide_auth.json bulunamadı veya boş!")
 
     gorulen_ilanlar = gorulenleri_yukle()
 
@@ -42,7 +43,6 @@ def kontrol_et():
         page = context.new_page()
 
         try:
-            print(f"[{time.strftime('%H:%M:%S')}] İlanlar kontrol ediliyor...")
             page.goto(TARGET_URL, wait_until="networkidle", timeout=30000)
             time.sleep(2)
 
@@ -52,15 +52,14 @@ def kontrol_et():
                 time.sleep(1.5)
 
             ilan_linkleri = page.locator("a[href*='/find-room/'], a[href*='/room/']").all()
-            
             bulunan_urller = set()
             for link in ilan_linkleri:
                 href = link.get_attribute("href")
-                if href and href != "/en/find-room/":
+                if href and href.rstrip("/") != "/en/find-room":
                     tam_url = href if href.startswith("http") else f"https://rooms.vestide.nl{href}"
                     bulunan_urller.add(tam_url)
 
-            print(f"Toplam {len(bulunan_urller)} aktif ilan linki tarandı.")
+            print(f"Tarama tamamlandı. Bulunan aktif ilan sayısı: {len(bulunan_urller)}")
 
             for ilan_url in bulunan_urller:
                 if ilan_url not in gorulen_ilanlar:
@@ -69,19 +68,37 @@ def kontrol_et():
                     gorulen_kaydet(ilan_url)
 
                     ilan_sayfasi = context.new_page()
-                    ilan_sayfasi.goto(ilan_url, wait_until="networkidle")
-                    time.sleep(1.5)
+                    ilan_sayfasi.goto(ilan_url, wait_until="networkidle", timeout=30000)
+                    time.sleep(2)
 
-                    basvur_butonu = ilan_sayfasi.locator("button:has-text('Respond'), button:has-text('Apply'), a:has-text('Respond')").first
-                    
-                    if basvur_butonu.is_visible():
-                        basvur_butonu.click()
+                    basvur_btn = ilan_sayfasi.locator("button, a, input[type='submit']").filter(
+                        has_text=re.compile(r"(respond|apply|reageer|inschrijven|react)", re.I)
+                    ).first
+
+                    if basvur_btn.is_visible():
+                        basvur_btn.scroll_into_view_if_needed()
+                        basvur_btn.click()
                         time.sleep(2)
-                        telegram_bildir(f"Vestide yeni ilana başvuruldu!\n{ilan_url}")
+
+                        onay_btn = ilan_sayfasi.locator("button").filter(
+                            has_text=re.compile(r"(confirm|yes|submit|bevestig|save|ok)", re.I)
+                        ).first
+                        if onay_btn.is_visible():
+                            onay_btn.click()
+                            time.sleep(2)
+
+                        telegram_bildir(f"Vestide yeni ilana OTOMATİK BAŞVURULDU!\n{ilan_url}")
                         print("Başvuru tamamlandı.")
                     else:
-                        telegram_bildir(f"Yeni ilan açıldı ama buton bulunamadı, manuel kontrol et:\n{ilan_url}")
-                        print("Başvuru butonu otomatik tıklanamadı.")
+                        butonlar = [
+                            b.inner_text().strip()
+                            for b in ilan_sayfasi.locator("button, a").all()
+                            if b.inner_text().strip()
+                        ]
+                        telegram_bildir(
+                            f"Yeni ilan açıldı ama başvuru butonu bulunamadı:\n{ilan_url}\nGörünen butonlar: {', '.join(butonlar[:10])}"
+                        )
+                        print("Başvuru butonu bulunamadı.")
 
                     ilan_sayfasi.close()
         finally:
