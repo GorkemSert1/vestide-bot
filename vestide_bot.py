@@ -67,7 +67,6 @@ def kontrol_et():
     soup = BeautifulSoup(resp.text, "html.parser")
     bulunan_urller = set()
 
-    # İlan detay linklerini topla (detail-accommodation/?detailId=...)
     for a in soup.find_all("a", href=True):
         href = a["href"].strip()
         if "detail-accommodation" in href or (
@@ -91,13 +90,11 @@ def kontrol_et():
             ilan_resp = session.get(ilan_url, timeout=20)
             ilan_soup = BeautifulSoup(ilan_resp.text, "html.parser")
 
-            # Sayfadaki "Apply now!" bağlantısını bul
             apply_link = ilan_soup.find("a", href=re.compile(r"apply-for-accommodation", re.I))
 
             if apply_link and apply_link.get("href"):
                 apply_url = urljoin("https://rooms.vestide.nl", apply_link["href"])
             else:
-                # Bağlantı bulunamazsa detailId üzerinden başvuru URL'sini oluştur
                 id_match = re.search(r"detailId=(\d+)", ilan_url)
                 apply_url = (
                     f"https://rooms.vestide.nl/en/find-room/apply-for-accommodation/?vastgoedId={id_match.group(1)}"
