@@ -10,6 +10,8 @@ SEEN_FILE = "gorulen_ilanlar.txt"
 
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
+VESTIDE_EMAIL = os.environ.get("VESTIDE_EMAIL", "")
+VESTIDE_PASSWORD = os.environ.get("VESTIDE_PASSWORD", "")
 
 def telegram_bildir(mesaj):
     if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
@@ -31,6 +33,43 @@ def gorulen_kaydet(ilan_url):
     with open(SEEN_FILE, "a", encoding="utf-8") as f:
         f.write(ilan_url + "\n")
 
+def sifre_ekranini_gec(page):
+    sifre_kutusu = page.locator("input[type='password']").first
+    if sifre_kutusu.is_visible() and VESTIDE_PASSWORD:
+        print("İkinci şifre doğrulama ekranı algılandı, otomatik dolduruluyor...")
+        eposta_kutusu = page.locator("input[type='email'], input[name*='email' i], input[name*='user' i], input[type='text']").first
+        if eposta_kutusu.is_visible() and VESTIDE_EMAIL:
+            if not eposta_kutusu.input_value().strip():
+                eposta_kutusu.fill(VESTIDE_EMAIL)
+        sifre_kutusu.fill(VESTIDE_PASSWORD)
+
+        giris_btn = page.locator("button[type='submit'], input[type='submit']").first
+        if giris_btn.is_visible():
+            giris_btn.click()
+        else:
+            sifre_kutusu.press("Enter")
+
+        page.wait_for_load_state("networkidle", timeout=30000)
+        time.sleep(3)
+        return True
+    return False
+
+def basvuru_tikla_veya_git(page, ilan_url):
+    apply_link = page.locator("a[href*='apply-for-accommodation']").first
+    if apply_link.is_visible():
+        apply_link.click()
+        page.wait_for_load_state("networkidle", timeout=30000)
+        time.sleep(2)
+    else:
+        id_match = re.search(r"detailId=(\d+)", ilan_url)
+        if id_match:
+            page.goto(
+                f"https://rooms.vestide.nl/en/find-room/apply-for-accommodation/?vastgoedId={id_match.group(1)}",
+                wait_until="networkidle",
+                timeout=30000,
+            )
+            time.sleep(2)
+
 def kontrol_et():
     if not os.path.exists(AUTH_FILE) or os.path.getsize(AUTH_FILE) == 0:
         raise RuntimeError("vestide_auth.json bulunamadı veya boş!")
@@ -45,6 +84,10 @@ def kontrol_et():
         try:
             page.goto(TARGET_URL, wait_until="networkidle", timeout=30000)
             time.sleep(2)
+
+            if sifre_ekranini_gec(page):
+                page.goto(TARGET_URL, wait_until="networkidle", timeout=30000)
+                time.sleep(2)
 
             close_map = page.get_by_text("CLOSE MAP", exact=False)
             if close_map.is_visible():
@@ -75,20 +118,12 @@ def kontrol_et():
                     ilan_sayfasi.goto(ilan_url, wait_until="networkidle", timeout=30000)
                     time.sleep(2)
 
-                    apply_link = ilan_sayfasi.locator("a[href*='apply-for-accommodation']").first
-                    if apply_link.is_visible():
-                        apply_link.click()
-                        ilan_sayfasi.wait_for_load_state("networkidle", timeout=30000)
-                        time.sleep(2)
-                    else:
-                        id_match = re.search(r"detailId=(\d+)", ilan_url)
-                        if id_match:
-                            ilan_sayfasi.goto(
-                                f"https://rooms.vestide.nl/en/find-room/apply-for-accommodation/?vastgoedId={id_match.group(1)}",
-                                wait_until="networkidle",
-                                timeout=30000,
-                            )
-                            time.sleep(2)
+                    basvuru_tikla_veya_git(ilan_sayfasi, ilan_url)
+
+                    # Başvuru sonrası ikinci şifre ekranı çıkarsa şifreyi gir ve dönen sayfada başvuruyu tamamla
+                    if sifre_ekranini_gec(ilan_sayfasi):
+                        if "THANK YOU FOR YOUR APPLICATION" not in ilan_sayfasi.inner_text("body").upper():
+                            basvuru_tikla_veya_git(ilan_sayfasi, ilan_url)
 
                     govde_metni = ilan_sayfasi.inner_text("body")
                     if "THANK YOU FOR YOUR APPLICATION" in govde_metni.upper():
