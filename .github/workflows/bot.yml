@@ -20,8 +20,10 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Hafif kütüphaneleri kur
-        run: pip install requests beautifulsoup4
+      - name: Kütüphaneleri ve Chromium'u kur
+        run: |
+          pip install playwright requests
+          playwright install chromium
 
       - name: Oturum dosyasını oluştur
         env:

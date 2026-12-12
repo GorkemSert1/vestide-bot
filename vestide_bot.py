@@ -1,9 +1,8 @@
-import json
 import os
 import re
+import time
 import requests
-from bs4 import BeautifulSoup
-from urllib.parse import urljoin
+from playwright.sync_api import sync_playwright
 
 TARGET_URL = "https://rooms.vestide.nl/en/find-room/"
 AUTH_FILE = "vestide_auth.json"
@@ -11,12 +10,6 @@ SEEN_FILE = "gorulen_ilanlar.txt"
 
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
-
-HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    "Accept-Language": "en-US,en;q=0.9",
-}
 
 def telegram_bildir(mesaj):
     if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
@@ -26,25 +19,6 @@ def telegram_bildir(mesaj):
         requests.post(url, json={"chat_id": TELEGRAM_CHAT_ID, "text": mesaj}, timeout=10)
     except Exception as e:
         print(f"Telegram hatası: {e}")
-
-def oturum_olustur():
-    if not os.path.exists(AUTH_FILE) or os.path.getsize(AUTH_FILE) == 0:
-        raise RuntimeError("vestide_auth.json bulunamadı veya boş!")
-
-    with open(AUTH_FILE, "r", encoding="utf-8") as f:
-        auth_data = json.load(f)
-
-    session = requests.Session()
-    session.headers.update(HEADERS)
-
-    for c in auth_data.get("cookies", []):
-        session.cookies.set(
-            name=c["name"],
-            value=c["value"],
-            domain=c.get("domain", "").lstrip("."),
-            path=c.get("path", "/"),
-        )
-    return session
 
 def gorulenleri_yukle():
     if not os.path.exists(SEEN_FILE):
@@ -58,63 +32,81 @@ def gorulen_kaydet(ilan_url):
         f.write(ilan_url + "\n")
 
 def kontrol_et():
-    session = oturum_olustur()
+    if not os.path.exists(AUTH_FILE) or os.path.getsize(AUTH_FILE) == 0:
+        raise RuntimeError("vestide_auth.json bulunamadı veya boş!")
+
     gorulen_ilanlar = gorulenleri_yukle()
 
-    resp = session.get(TARGET_URL, timeout=20)
-    resp.raise_for_status()
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        context = browser.new_context(storage_state=AUTH_FILE)
+        page = context.new_page()
 
-    soup = BeautifulSoup(resp.text, "html.parser")
-    bulunan_urller = set()
+        try:
+            page.goto(TARGET_URL, wait_until="networkidle", timeout=30000)
+            time.sleep(2)
 
-    for a in soup.find_all("a", href=True):
-        href = a["href"].strip()
-        if "detail-accommodation" in href or (
-            ("/find-room/" in href or "/room/" in href)
-            and "apply-for-accommodation" not in href
-            and href.rstrip("/") != "/en/find-room"
-        ):
-            bulunan_urller.add(urljoin("https://rooms.vestide.nl", href))
+            close_map = page.get_by_text("CLOSE MAP", exact=False)
+            if close_map.is_visible():
+                close_map.click()
+                time.sleep(1.5)
 
-    for match in re.findall(r'(/en/find-room/detail-accommodation/\?detailId=\d+)', resp.text):
-        bulunan_urller.add(urljoin("https://rooms.vestide.nl", match))
+            ilan_linkleri = page.locator("a[href*='detail-accommodation'], a[href*='/find-room/'], a[href*='/room/']").all()
+            bulunan_urller = set()
+            for link in ilan_linkleri:
+                href = link.get_attribute("href")
+                if (
+                    href
+                    and "apply-for-accommodation" not in href
+                    and href.rstrip("/") != "/en/find-room"
+                ):
+                    tam_url = href if href.startswith("http") else f"https://rooms.vestide.nl{href}"
+                    bulunan_urller.add(tam_url)
 
-    print(f"Tarama tamamlandı. Bulunan aktif ilan sayısı: {len(bulunan_urller)}")
+            print(f"Tarama tamamlandı. Bulunan aktif ilan sayısı: {len(bulunan_urller)}")
 
-    for ilan_url in bulunan_urller:
-        if ilan_url not in gorulen_ilanlar:
-            print(f"YENİ İLAN BULUNDU: {ilan_url}")
-            gorulen_ilanlar.add(ilan_url)
-            gorulen_kaydet(ilan_url)
+            for ilan_url in bulunan_urller:
+                if ilan_url not in gorulen_ilanlar:
+                    print(f"YENİ İLAN BULUNDU: {ilan_url}")
+                    gorulen_ilanlar.add(ilan_url)
+                    gorulen_kaydet(ilan_url)
 
-            ilan_resp = session.get(ilan_url, timeout=20)
-            ilan_soup = BeautifulSoup(ilan_resp.text, "html.parser")
+                    ilan_sayfasi = context.new_page()
+                    ilan_sayfasi.goto(ilan_url, wait_until="networkidle", timeout=30000)
+                    time.sleep(2)
 
-            apply_link = ilan_soup.find("a", href=re.compile(r"apply-for-accommodation", re.I))
+                    apply_link = ilan_sayfasi.locator("a[href*='apply-for-accommodation']").first
+                    if apply_link.is_visible():
+                        apply_link.click()
+                        ilan_sayfasi.wait_for_load_state("networkidle", timeout=30000)
+                        time.sleep(2)
+                    else:
+                        id_match = re.search(r"detailId=(\d+)", ilan_url)
+                        if id_match:
+                            ilan_sayfasi.goto(
+                                f"https://rooms.vestide.nl/en/find-room/apply-for-accommodation/?vastgoedId={id_match.group(1)}",
+                                wait_until="networkidle",
+                                timeout=30000,
+                            )
+                            time.sleep(2)
 
-            if apply_link and apply_link.get("href"):
-                apply_url = urljoin("https://rooms.vestide.nl", apply_link["href"])
-            else:
-                id_match = re.search(r"detailId=(\d+)", ilan_url)
-                apply_url = (
-                    f"https://rooms.vestide.nl/en/find-room/apply-for-accommodation/?vastgoedId={id_match.group(1)}"
-                    if id_match
-                    else None
-                )
+                    govde_metni = ilan_sayfasi.inner_text("body")
+                    if "THANK YOU FOR YOUR APPLICATION" in govde_metni.upper():
+                        telegram_bildir(f"Vestide yeni ilana OTOMATİK BAŞVURULDU!\n{ilan_url}")
+                        print("Başvuru onaylandı.")
+                    else:
+                        h1_el = ilan_sayfasi.locator("h1, h2").first
+                        baslik = h1_el.inner_text().strip() if h1_el.is_visible() else ilan_sayfasi.title()
+                        satirlar = [s.strip() for s in govde_metni.splitlines() if s.strip()]
+                        ozet = " | ".join(satirlar[:6])[:250]
+                        telegram_bildir(
+                            f"Başvuru tamamlanamadı!\nİlan: {ilan_url}\nEkran: {baslik}\nDetay: {ozet}"
+                        )
+                        print(f"Başvuru onaylanmadı. Ekran başlığı: {baslik}")
 
-            if apply_url:
-                apply_resp = session.get(apply_url, timeout=20)
-                if "THANK YOU FOR YOUR APPLICATION" in apply_resp.text.upper():
-                    telegram_bildir(f"Vestide yeni ilana OTOMATİK BAŞVURULDU!\n{ilan_url}")
-                    print("Başvuru sunucu tarafından onaylandı.")
-                else:
-                    telegram_bildir(
-                        f"Vestide yeni ilan açıldı! Başvuru isteği atıldı ama onay ekranı görülmedi (oturum süresi dolmuş olabilir), hemen kontrol et:\n{ilan_url}"
-                    )
-                    print("Başvuru linkine gidildi fakat onay metni görülmedi.")
-            else:
-                telegram_bildir(f"Vestide YENİ İLAN açıldı! Hemen kontrol et:\n{ilan_url}")
-                print("Başvuru linki oluşturulamadı, Telegram bildirimi gönderildi.")
+                    ilan_sayfasi.close()
+        finally:
+            browser.close()
 
 if __name__ == "__main__":
     kontrol_et()
